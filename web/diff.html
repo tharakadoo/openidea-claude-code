@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Proposed change</title>
+<style>
+  html, body { height: 100%; margin: 0; }
+  body { display: flex; flex-direction: column; color: var(--openidea-fg); background: var(--openidea-bg);
+    font: var(--openidea-font-size, 13px) var(--openidea-font-ui, sans-serif); }
+  header { display: flex; gap: 8px; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--openidea-border); }
+  #path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #count { color: var(--openidea-fg-muted); white-space: nowrap; }
+  button { font: inherit; padding: 4px 14px; border-radius: 4px; border: 1px solid var(--openidea-border);
+    color: var(--openidea-fg); background: var(--openidea-bg-elevated); cursor: pointer; }
+  button.primary { color: var(--openidea-fg-on-accent); background: var(--openidea-accent); border-color: transparent; }
+  button:focus-visible { outline: 2px solid var(--openidea-focus-ring); outline-offset: 1px; }
+  main { flex: 1; overflow: auto; }
+  table { border-collapse: collapse; min-width: 100%; font-family: var(--openidea-font-mono, monospace); line-height: 1.5; }
+  td { padding: 0 8px; white-space: pre; tab-size: 4; }
+  td.n { color: var(--openidea-fg-muted); text-align: right; user-select: none; width: 1%; }
+  tr.add { background: color-mix(in srgb, var(--openidea-success) 18%, transparent); }
+  tr.del { background: color-mix(in srgb, var(--openidea-danger) 18%, transparent); }
+  textarea { display: block; box-sizing: border-box; width: 100%; height: 100%; padding: 8px 12px; border: 0; outline: 0;
+    resize: none; white-space: pre; tab-size: 4; line-height: 1.5; color: var(--openidea-fg);
+    background: var(--openidea-bg-input, var(--openidea-bg)); font: inherit; font-family: var(--openidea-font-mono, monospace); }
+  [hidden] { display: none !important; }
+  tr.gap td { color: var(--openidea-fg-muted); background: var(--openidea-bg-elevated); text-align: center; }
+</style>
+<header>
+  <span id="path"></span><span id="count"></span>
+  <button id="edit">Edit</button>
+  <button id="reject">Reject</button>
+  <button id="accept" class="primary">Accept</button>
+</header>
+<main>
+  <table id="diff"><tbody id="rows"></tbody></table>
+  <textarea id="text" aria-label="Proposed text" spellcheck="false" autocapitalize="off" hidden></textarea>
+</main>
+<script src="diff.js"></script>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const cell = (row, text, className) => {
+    const td = row.insertCell();
+    td.textContent = text;
+    if (className) td.className = className;
+    return td;
+  };
+
+  let change = null; // { path, oldText, newText }
+  let current = ""; // newText with the user's edits
+
+  const send = (message) => openidea.postMessage(JSON.stringify(message));
+
+  function show() {
+    const { path, oldText } = change;
+    const lines = diffLines(oldText, current);
+    $("path").textContent = $("path").title = path;
+    $("count").textContent =
+      `+${lines.filter((l) => l.type === "add").length} −${lines.filter((l) => l.type === "del").length}`;
+    const rows = $("rows");
+    rows.replaceChildren();
+    for (const line of withContext(lines, 3)) {
+      const row = rows.insertRow();
+      row.className = line.type;
+      if (line.type === "gap") {
+        cell(row, `${line.count} unchanged lines`).colSpan = 4;
+        continue;
+      }
+      cell(row, line.oldLine ?? "", "n");
+      cell(row, line.newLine ?? "", "n");
+      cell(row, { add: "+", del: "−", same: " " }[line.type]);
+      cell(row, line.text);
+    }
+  }
+
+  function takeEdits() {
+    if (!$("text").hidden) current = fromTextarea($("text").value, change.newText);
+  }
+
+  openidea.onMessage((text) => {
+    if (change) return; // the page asked once
+    change = JSON.parse(text);
+    current = change.newText;
+    $("edit").hidden = !canEdit(current);
+    show();
+  });
+
+  $("edit").addEventListener("click", () => {
+    if (!change) return;
+    const editing = $("text").hidden;
+    if (editing) $("text").value = current;
+    else takeEdits();
+    $("text").hidden = !editing;
+    $("diff").hidden = editing;
+    $("edit").textContent = editing ? "Show Changes" : "Edit";
+    if (editing) {
+      $("text").setSelectionRange(0, 0);
+      $("text").focus();
+    } else show();
+  });
+  for (const id of ["accept", "reject"]) {
+    $(id).addEventListener("click", () => {
+      if (!change) return;
+      takeEdits();
+      $("accept").disabled = $("reject").disabled = $("edit").disabled = true;
+      send(id === "accept" && current !== change.newText ? { op: id, text: current } : { op: id });
+    });
+  }
+  send({ op: "ready" });
+</script>
+</html>

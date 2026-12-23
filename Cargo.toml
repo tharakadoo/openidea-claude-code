@@ -1,0 +1,26 @@
+[package]
+name = "openidea-claude-code"
+version = "0.1.0"
+edition = "2024"
+description = "Shares the OpenIDEA selection, diffs and problems with Claude Code in the terminal."
+license = "MIT"
+repository = "https://github.com/tharakadoo/openidea-claude-code"
+publish = false
+
+# A plugin builds on its own (target wasm32-wasip2), outside any workspace.
+[workspace]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# The SDK of the oldest supported IDE release (OpenIDEA 0.1.62, plugin API 1.25).
+openidea-plugin = { git = "https://github.com/l0ng-ai/openidea", tag = "v0.1.62" }
+serde_json = "1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+codegen-units = 1
+panic = "abort"

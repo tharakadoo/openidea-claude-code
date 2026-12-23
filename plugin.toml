@@ -1,0 +1,54 @@
+id = "tharakadoo.openidea-claude-code"
+name = "Claude Code for OpenIDEA"
+version = "0.1.0"
+description = "Select text in the editor, and Claude Code in the terminal sees it immediately. Claude Code can also show its proposed changes in an editor tab, where you can edit, accept or reject them, and read the problems that the IDE found. A shortcut puts references to files and lines in the prompt. Needs Claude Code and Node.js 20 or later. Community plugin; not affiliated with Anthropic or OpenIDEA."
+authors = ["tharakadoo"]
+homepage = "https://github.com/tharakadoo/openidea-claude-code"
+license = "MIT"
+change-notes = "0.1.0 — First release: live selection, changes with Edit, Accept and Reject, Send to Claude Code, problems."
+categories = ["ai", "tools"]
+icon = "icons/icon.svg"
+engines.openidea = "^1.25"
+wasm = "dist/plugin.wasm"
+activation = [
+  "on-startup-finished",
+  "on-event:caret-moved",
+  "on-event:editor-focused",
+  "on-event:project-closed",
+]
+
+[capabilities]
+required = ["process:node", "project.read", "editor.read", "events"]
+
+[capabilities.reasons]
+"process:node" = "Runs the small helper that Claude Code connects to. It listens on 127.0.0.1 only and checks a random token. A plugin cannot open a port itself."
+"project.read" = "Finds the open projects, and gives Claude Code the problems that the IDE shows."
+"editor.read" = "Reads the selected text, to send it to Claude Code on this machine."
+"events" = "Notices when the selection changes."
+
+[[contributes.webTabs]]
+id = "diff"
+title = "Claude Code: Proposed Change"
+icon = "icons/icon.svg"
+web = "web/diff.html"
+restorable = false
+
+[[contributes.commands]]
+id = "open-permissions"
+title = "Claude Code for OpenIDEA: Open Permissions"
+category = "Claude Code for OpenIDEA"
+
+[[contributes.commands]]
+id = "send-to-claude"
+title = "Send to Claude Code"
+category = "Claude Code for OpenIDEA"
+when = "editorFocus"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "send-to-claude"
+
+[[contributes.keymaps]]
+command = "send-to-claude"
+key = "Ctrl+Alt+Shift+K"
+mac = "Meta+Alt+Shift+K"

@@ -1,0 +1,6 @@
+[tools]
+rust = "1.100.1"
+
+[env]
+# Without this, the built plugin contains the path of the home folder.
+RUSTFLAGS = "--remap-path-prefix={{env.HOME}}=/home"
