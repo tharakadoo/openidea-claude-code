@@ -164,3 +164,23 @@ fn text_ranges() {
     assert_eq!((range.start, range.end), (Position::new(1, 3), Position::new(2, 1)));
     assert!(find_range(text, "missing", "").is_none());
 }
+
+/// The right-click menu takes the focus from the editor, so this condition disables the item.
+#[test]
+fn send_to_claude_is_enabled_in_the_right_click_menu() {
+    let manifest = include_str!("../plugin.toml");
+    assert!(manifest.contains("menu = \"editor.context\"\ncommand = \"send-to-claude\""));
+    assert!(!manifest.lines().any(|line| line.starts_with("when") && line.contains("editorFocus")));
+}
+
+/// After the IDE starts, the first event of the window can be a change of its problems.
+#[test]
+fn a_change_of_problems_starts_the_timer_of_the_window() {
+    let host = host_with("abc", &[(0, 0, 0, 1)]);
+    let mut main = Main::default();
+    main.scan();
+    assert!(!main.helpers[ROOT].has_window);
+    main.handle_events(&[Event::Other { kind: "problems-changed".into(), data: "{}".into() }], &host.invocation());
+    assert!(main.helpers[ROOT].has_window);
+    assert!(host.timers().contains_key(&format!("poll:{}", main.helpers[ROOT].slot)));
+}

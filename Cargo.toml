@@ -1,6 +1,6 @@
 [package]
 name = "openidea-claude-code"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 description = "Shares the OpenIDEA selection, diffs and problems with Claude Code in the terminal."
 license = "MIT"

@@ -417,7 +417,7 @@ export async function startHelper({
         return reply({
           protocolVersion: PROTOCOL_VERSION,
           capabilities: { tools: {} },
-          serverInfo: { name: 'openidea-claude-code', version: '0.1.0' },
+          serverInfo: { name: 'openidea-claude-code', version: '0.1.1' },
         });
       case 'ping':
         return reply({});

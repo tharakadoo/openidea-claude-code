@@ -182,6 +182,9 @@ fn diagnostics(uri: Option<&str>) -> Result<Value, Error> {
     Ok(files.into_iter().map(|(path, list)| json!({ "uri": file_url(&path), "diagnostics": list })).collect())
 }
 
+const NO_WINDOW: &str = "OpenIDEA has not shared its problems with the plugin yet. Ask the user to click in an editor \
+                         in OpenIDEA once, then try again.";
+
 /// The focused editor's selected lines as the `params` of `at_mentioned`: 0-based, the last
 /// line included. Without a selection it is the whole file.
 fn current_mention(ctx: &Invocation) -> Result<Value, Error> {
@@ -348,7 +351,13 @@ impl Main {
                 }
                 return;
             }
-            "getDiagnostics" => diagnostics(params["uri"].as_str()),
+            "getDiagnostics" => match diagnostics(params["uri"].as_str()) {
+                // Only a call from a window can read them, and no window has sent an event yet.
+                Err(Error::Invalid(_)) if self.helpers.get(root).is_some_and(|helper| !helper.has_window) => {
+                    Err(Error::Failed(NO_WINDOW.into()))
+                }
+                result => result,
+            },
             "openFile" => open_file(params, project),
             _ => Err(Error::Invalid(format!("unknown request {method}"))),
         };
@@ -439,6 +448,8 @@ impl Plugin for Main {
     fn activate(&mut self, _ctx: &Context) -> Result<(), Error> {
         host::subscribe(EventKind::CaretMoved)?;
         host::subscribe(EventKind::EditorFocused)?;
+        // It comes from the window, also before the user clicks in an editor. Its timer can then read the problems.
+        host::subscribe(EventKind::ProblemsChanged)?;
         self.schedule(SCAN, 250);
         Ok(())
     }
