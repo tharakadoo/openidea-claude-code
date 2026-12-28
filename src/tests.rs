@@ -184,3 +184,57 @@ fn a_change_of_problems_starts_the_timer_of_the_window() {
     assert!(main.helpers[ROOT].has_window);
     assert!(host.timers().contains_key(&format!("poll:{}", main.helpers[ROOT].slot)));
 }
+
+#[test]
+fn start_claude_opens_a_terminal_through_the_helper() {
+    let host = host_with("abc", &[(0, 0, 0, 1)]);
+    let mut main = Main::default();
+    main.run_command("start-claude", &host.invocation(), None).unwrap();
+    assert!(main.helpers.contains_key(ROOT));
+    assert!(host.finish_terminal(TERMINAL).is_some());
+}
+
+#[test]
+fn the_tip_is_shown_once_and_only_without_a_connection() {
+    let host = host_with("abc", &[(0, 0, 0, 1)]);
+    let mut main = Main::default();
+    main.handle_events(&[caret()], &host.invocation());
+    assert!(host.project_notifications().is_empty()); // too early
+    main.helpers.get_mut(ROOT).unwrap().started -= TIP_AFTER;
+    main.handle_events(&[caret()], &host.invocation());
+    assert_eq!(host.project_notifications().len(), 1);
+
+    let mut later = Main::default(); // the plugin was loaded again
+    later.handle_events(&[caret()], &host.invocation());
+    later.helpers.get_mut(ROOT).unwrap().started -= TIP_AFTER;
+    later.handle_events(&[caret()], &host.invocation());
+    assert_eq!(host.project_notifications().len(), 1);
+}
+
+#[test]
+fn the_status_bar_shows_the_connection() {
+    let host = host_with("abc", &[(0, 0, 0, 1)]);
+    let mut main = Main::default();
+    main.handle_events(&[caret()], &host.invocation());
+    let item = host.status_items()[STATUS].clone();
+    assert_eq!((item.text.as_str(), item.command.as_deref()), ("Claude: not connected", Some("start-claude")));
+
+    main.on_message(ROOT, &json!({ "type": "clients", "count": 1 }), None);
+    main.handle_events(&[caret()], &host.invocation());
+    let item = host.status_items()[STATUS].clone();
+    assert_eq!((item.text.as_str(), item.command), ("Claude: connected", None));
+
+    main.on_message(ROOT, &json!({ "type": "clients", "count": 0 }), None);
+    main.handle_events(&[caret()], &host.invocation());
+    assert_eq!(host.status_items()[STATUS].text, "Claude: not connected");
+}
+
+#[test]
+fn the_status_bar_shows_that_the_helper_cannot_run() {
+    let host = MockHost::install().with_capabilities(&["project.read", "editor.read", "events"]);
+    host.set_project_root(Some(ROOT));
+    host.open_editor("/work/a.txt", "plaintext", "abc", &[(0, 0, 0, 1)]);
+    Main::default().handle_events(&[caret()], &host.invocation());
+    let item = host.status_items()[STATUS].clone();
+    assert_eq!((item.text.as_str(), item.command.as_deref()), ("Claude: not running", Some("open-permissions")));
+}

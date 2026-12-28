@@ -13,9 +13,13 @@
 //           {type:"clients", count}               how many Claude Code sessions are connected
 // The helper ends when stdin ends.
 //
+// With --launch it serves nothing. It runs `claude --ide` in this terminal, connected to the helper of
+// the project. The plugin uses it for its Start Claude Code button.
+//
 // With --state-dir <dir> a helper that starts again within 5 minutes (the plugin was reloaded or
 // updated, or the IDE restarted) uses the same port and token. Claude Code then reconnects by itself.
 
+import { spawn } from 'node:child_process';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import {
   chmodSync,
@@ -30,7 +34,7 @@ import {
 } from 'node:fs';
 import { createServer } from 'node:http';
 import { homedir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { basename, delimiter, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -43,6 +47,7 @@ const STATE_MAX_AGE_MS = 5 * 60_000;
 const STATE_REFRESH_MS = 60_000;
 const LISTEN_RETRIES = 5;
 const LISTEN_RETRY_MS = 200;
+const LAUNCH_WAIT_MS = 6_000;
 const REQUEST_TIMEOUT_MS = 10_000;
 // OpenIDEA keeps only the last 1 MiB of unread output, so a larger line would be cut.
 const MAX_DIFF_BYTES = 512 * 1024;
@@ -417,7 +422,7 @@ export async function startHelper({
         return reply({
           protocolVersion: PROTOCOL_VERSION,
           capabilities: { tools: {} },
-          serverInfo: { name: 'openidea-claude-code', version: '0.1.1' },
+          serverInfo: { name: 'openidea-claude-code', version: '0.2.0' },
         });
       case 'ping':
         return reply({});
@@ -550,19 +555,66 @@ export function fakeSelection(file) {
   };
 }
 
+/** The port of the running helper of `workspace`, or null. */
+export function findPort(lockDir, workspace) {
+  let names = [];
+  try {
+    names = readdirSync(lockDir);
+  } catch {
+    // No IDE made the folder yet.
+  }
+  for (const name of names) {
+    const port = /^(\d+)\.lock$/.exec(name)?.[1];
+    if (!port) continue;
+    try {
+      const { ideName, pid, workspaceFolders } = JSON.parse(readFileSync(join(lockDir, name), 'utf8'));
+      if (ideName === IDE_NAME && workspaceFolders.includes(workspace) && isRunning(pid)) return port;
+    } catch {
+      // Not readable or not ours.
+    }
+  }
+  return null;
+}
+
+/** Runs Claude Code in this terminal, and ends with its exit code. */
+async function launch(workspace) {
+  const lockDir = join(configDir(), 'ide');
+  const deadline = Date.now() + LAUNCH_WAIT_MS;
+  let port = findPort(lockDir, workspace);
+  while (!port && Date.now() < deadline) {
+    await new Promise((done) => setTimeout(done, 200));
+    port = findPort(lockDir, workspace);
+  }
+  const env = { ...process.env };
+  if (port) env.CLAUDE_CODE_SSE_PORT = port; // the right window, if more than one IDE is open
+  // The native installer's folder, in case the IDE's PATH does not have it.
+  env.PATH = [env.PATH, join(homedir(), '.local', 'bin')].filter(Boolean).join(delimiter);
+  // On Windows `claude` can be a .cmd file, which only a shell can run. The command is constant.
+  const child = spawn('claude', ['--ide'], { cwd: workspace, env, stdio: 'inherit', shell: process.platform === 'win32' });
+  process.on('SIGINT', () => {}); // Ctrl+C is for Claude Code
+  for (const signal of ['SIGTERM', 'SIGHUP']) process.on(signal, () => child.kill(signal));
+  child.on('error', () => {
+    process.stderr.write('Claude Code was not found. Install it from https://claude.com/claude-code, then try again.\n');
+    process.exitCode = 127;
+  });
+  child.on('exit', (code) => (process.exitCode = code ?? 1));
+}
+
 async function main() {
   const { values } = parseArgs({
     options: {
       workspace: { type: 'string', multiple: true },
       'fake-selection': { type: 'string' },
       'state-dir': { type: 'string' },
+      launch: { type: 'boolean', default: false },
       stdio: { type: 'boolean', default: false },
     },
   });
   if (!values.workspace) {
-    log('usage: helper.mjs --workspace <dir> (--stdio | --fake-selection <file>)');
+    log('usage: helper.mjs --workspace <dir> (--stdio | --launch | --fake-selection <file>)');
     process.exit(2);
   }
+  if (values.launch) return launch(resolve(values.workspace[0]));
   const fake = values['fake-selection'] && fakeSelection(values['fake-selection']);
   // Before the start, so that a signal immediately after it also removes the lock file.
   let helper = null;

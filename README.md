@@ -24,10 +24,14 @@ Community plugin; not affiliated with Anthropic or OpenIDEA.
 
 1. Install the plugin and allow its permissions.
 2. Open a project. The project must be trusted.
-3. Start `claude` in the project folder, in any terminal, and run `/ide`. Select **OpenIDEA**.
+3. Click **Start Claude Code** in the toolbar or in the **Tools** menu. It opens in a terminal, already
+   connected.
 
-To connect without `/ide`, start `claude --ide`. To make plain `claude` connect each time, do one of
-these once:
+The status bar shows if Claude Code is connected. Click **Claude: not connected** to start it.
+
+You can also start Claude Code yourself, in any terminal in the project folder: run `claude --ide`, or
+run `/ide` in an open session and select **OpenIDEA**. To make plain `claude` connect each time, do one
+of these once:
 
 - In Claude Code, run `/config` and turn on the automatic connection to the IDE.
 - For OpenIDEA's terminal only: add `CLAUDE_CODE_AUTO_CONNECT_IDE=true` in **Settings › Tools ›
@@ -37,7 +41,7 @@ these once:
 
 | Permission | Why |
 | --- | --- |
-| `process:node` (high risk) | Claude Code connects to a local WebSocket server. A plugin cannot open a port, so the plugin runs a small helper with Node.js: [`helper/helper.mjs`](helper/helper.mjs). It is one readable file with no dependencies. |
+| `process:node` (high risk) | Claude Code connects to a local WebSocket server. A plugin cannot open a port, so the plugin runs a small helper with Node.js: [`helper/helper.mjs`](helper/helper.mjs). It is one readable file with no dependencies. **Start Claude Code** also uses it, to run `claude --ide` in a terminal. It does this only when you click. |
 | `project.read` | To find the open projects, and to read the problems. |
 | `editor.read` | To read the selected text. |
 | `events` | To notice when the selection changes. |

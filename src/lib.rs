@@ -18,18 +18,24 @@ use openidea_plugin::host::{self, Child, Command, Project};
 use openidea_plugin::views::{View, ViewEvent, Viewport, Views, WebTab};
 use openidea_plugin::{
     Context, Error, Event, EventKind, Invocation, LogLevel, NotificationAction, NotificationLevel, Plugin, Position,
-    Range, Severity, register_plugin,
+    Range, Severity, StatusItem, register_plugin,
 };
 use serde_json::{Value, json};
 
 const HELPER_SOURCE: &str = include_str!("../helper/helper.mjs");
 const DIFF_TAB: &str = "diff";
+const TERMINAL: &str = "claude";
+const STATUS: &str = "connection";
+/// In the plugin's private folder: the tip was shown.
+const TIP_FILE: &str = "tip-shown";
 const SCAN: &str = "scan";
 const SCAN_MS: u32 = 5_000;
 /// While Claude Code is connected, and otherwise.
 const POLL_CONNECTED_MS: u32 = 400;
 const POLL_IDLE_MS: u32 = 2_000;
 const RETRY: Duration = Duration::from_secs(30);
+/// Time for a Claude Code session to connect by itself.
+const TIP_AFTER: Duration = Duration::from_secs(10);
 /// Longer selected text is cut. The host accepts at most 1 MiB in one write.
 const MAX_SELECTION_BYTES: usize = 1 << 20;
 const WRITE_BYTES: usize = 512 * 1024;
@@ -45,6 +51,7 @@ struct Helper {
     slot: u32,
     /// A window's timer reads this helper.
     has_window: bool,
+    started: Instant,
 }
 
 impl Helper {
@@ -81,6 +88,10 @@ pub struct Main {
     /// The plugin's private folder, once the helper is written there.
     helper_dir: Option<String>,
     slots: u32,
+    /// The status bar text shown for each project root.
+    status: BTreeMap<String, &'static str>,
+    /// The tip needs no more checks.
+    tip_done: bool,
 }
 
 fn floor_char_boundary(text: &str, max: usize) -> usize {
@@ -259,7 +270,7 @@ impl Main {
             selection: None,
             connected: false,
             slot: self.slots,
-            has_window: false,
+            has_window: false, started: Instant::now(),
         })
     }
 
@@ -294,6 +305,7 @@ impl Main {
 
     fn remove(&mut self, root: &str) {
         self.helpers.remove(root); // dropping the child ends the process
+        self.status.remove(root);
         self.diffs.retain(|key, diff| {
             let keep = diff.root != root;
             if !keep {
@@ -391,11 +403,72 @@ impl Main {
                 helper.send(&json!({ "type": "mention", "params": current_mention(ctx)? }))
             }
             _ => Err(Error::Failed(
-                "Claude Code is not connected to this project. Run `claude --ide` in the project folder, or `/ide` in \
-                 Claude Code."
+                "Claude Code is not connected to this project. Use Start Claude Code in the Tools menu, or run \
+                 `claude --ide` in the project folder, or `/ide` in Claude Code."
                     .into(),
             )),
         }
+    }
+
+    /// Opens a terminal with Claude Code, connected to this project. Node runs it through the helper file:
+    /// Claude Code updates itself often, and the user would have to approve a changed program each time.
+    fn start_claude(&mut self, ctx: &Invocation) -> Result<(), Error> {
+        let project = ctx.project().ok_or_else(|| Error::Failed("Open a project first.".into()))?;
+        let root = project.root()?;
+        self.ensure(&root, &project);
+        let script = format!("{}/helper.mjs", self.helper_dir()?);
+        let command = Command::new("node").args([script.as_str(), "--launch", "--workspace", &root]);
+        host::open_terminal_session(TERMINAL, "Claude Code", &command).map(|_| ())
+    }
+
+    /// Shows in the window's status bar whether Claude Code is connected.
+    fn show_status(&mut self, root: &str) {
+        let (text, tooltip, command) = match self.helpers.get(root) {
+            Some(helper) if helper.connected => {
+                ("Claude: connected", "Claude Code sees your selection in this project.", None)
+            }
+            Some(_) => (
+                "Claude: not connected",
+                "Click to start Claude Code in a terminal. In a session that is open already, run /ide.",
+                Some("start-claude"),
+            ),
+            None => (
+                "Claude: not running",
+                "The plugin needs Node.js 20 or later, a trusted project, and the permission to run node. Click to see \
+                 the permissions.",
+                Some("open-permissions"),
+            ),
+        };
+        if self.status.get(root) == Some(&text) {
+            return;
+        }
+        let item = StatusItem { text: text.into(), tooltip: Some(tooltip.into()), command: command.map(Into::into) };
+        match host::set_window_status_item(STATUS, &item) {
+            Ok(()) => {
+                self.status.insert(root.to_owned(), text);
+            }
+            Err(error) => host::log(LogLevel::Warn, &format!("could not show the status: {error}")),
+        }
+    }
+
+    /// Tells a new user once how to connect, unless Claude Code is connected already.
+    fn tip(&mut self, root: &str, project: &Project) {
+        if self.tip_done || !self.helpers.get(root).is_some_and(|helper| helper.started.elapsed() >= TIP_AFTER) {
+            return;
+        }
+        self.tip_done = true;
+        let Ok(dir) = self.helper_dir() else { return };
+        let file = format!("{dir}/{TIP_FILE}");
+        if host::fs::read_file(&file).is_ok() || host::fs::write_file(&file, "1").is_err() {
+            return;
+        }
+        if self.helpers.get(root).is_some_and(|helper| helper.connected) {
+            return;
+        }
+        let body = "Start Claude Code from here, and it is connected to the editor. To connect a `claude` that you start \
+                    yourself, run /config in Claude Code once and turn on the automatic connection to the IDE.";
+        let actions = [NotificationAction::new("Start Claude Code", "start-claude")];
+        let _ = project.notify(NotificationLevel::Info, "Claude Code for OpenIDEA is ready", body, &actions);
     }
 
     fn send_selection(&mut self, root: &str, ctx: &Invocation) {
@@ -457,6 +530,7 @@ impl Plugin for Main {
     fn run_command(&mut self, id: &str, ctx: &Invocation, _arg: Option<&str>) -> Result<Option<String>, Error> {
         match id {
             "open-permissions" => host::open_permissions().map(|()| None),
+            "start-claude" => self.start_claude(ctx).map(|()| None),
             "send-to-claude" => self.send_mention(ctx).map(|()| None),
             _ => Err(Error::Invalid(format!("unknown command {id}"))),
         }
@@ -474,10 +548,13 @@ impl Plugin for Main {
         let Some(project) = ctx.project() else { return };
         let Ok(root) = project.root() else { return };
         if events.iter().any(|event| matches!(event, Event::ProjectClosed(closed) if *closed == root)) {
+            let _ = host::remove_window_status_item(STATUS);
             return;
         }
         self.ensure(&root, &project);
         self.poll(&root, Some(&project));
+        self.show_status(&root);
+        self.tip(&root, &project);
         if !events.iter().all(|event| matches!(event, Event::Timer(_))) {
             self.send_selection(&root, ctx);
         }

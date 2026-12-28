@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -17,7 +18,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { startHelper } from './helper.mjs';
+import { findPort, startHelper } from './helper.mjs';
 
 const HELPER = fileURLToPath(new URL('./helper.mjs', import.meta.url));
 const root = mkdtempSync(join(tmpdir(), 'openidea-claude-'));
@@ -324,4 +325,28 @@ test('a helper that starts again soon keeps its port and token', async (t) => {
   utimesSync(join(stateDir, state), old, old);
   const late = await run('/one');
   assert.notEqual(late.authToken, busy.authToken);
+});
+
+test('--launch runs claude in the project, connected to its helper', { skip: process.platform === 'win32' }, async (t) => {
+  const config = join(root, 'launch-config');
+  const bin = join(root, 'bin');
+  const project = join(root, 'project');
+  for (const dir of [bin, project]) mkdirSync(dir);
+  writeFileSync(join(bin, 'claude'), '#!/bin/sh\necho "$@|$CLAUDE_CODE_SSE_PORT|$PWD"\nexit 3\n');
+  chmodSync(join(bin, 'claude'), 0o755);
+  const helper = await startHelper({ workspaceFolders: [project], lockDir: join(config, 'ide') });
+  t.after(() => helper.stop());
+  assert.equal(findPort(join(config, 'ide'), '/other'), null);
+
+  const child = spawn(process.execPath, [HELPER, '--launch', '--workspace', project], {
+    env: { ...process.env, CLAUDE_CONFIG_DIR: config, PATH: `${bin}:${process.env.PATH}` },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  let output = '';
+  child.stdout.on('data', (chunk) => (output += chunk));
+  const [code] = await once(child, 'close');
+  assert.equal(code, 3);
+  const [args, port, cwd] = output.trim().split('|');
+  assert.deepEqual([args, port], ['--ide', String(helper.port)]);
+  assert.ok(cwd.endsWith('/project'));
 });
